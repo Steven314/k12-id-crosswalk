@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.gz
+
+# fetched/generated data -- reproducible via the collect/crosswalk scripts, not version controlled
+raw-data/
+extracted-zips/
+clean-data/
+
+*.duckdb
+*.wal
+*.csv

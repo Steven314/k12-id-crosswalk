@@ -1,0 +1,8 @@
+beautifulsoup4==4.13.4
+duckdb==1.4.0
+pandas==2.2.2
+polars==1.32.3
+requests==2.32.3
+selenium==4.35.0
+selenium-wire==5.1.0
+us==3.2.0
