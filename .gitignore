@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 *.gz
+.vscode/
 
 # fetched/generated data -- reproducible via the collect/crosswalk scripts, not version controlled
 
