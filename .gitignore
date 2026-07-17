@@ -8,6 +8,11 @@ raw-data/
 extracted-zips/
 clean-data/
 
+# vendored nces-edge manages its own raw/clean dirs and API cache per source
+collect/nces_edge/*/raw/
+collect/nces_edge/*/clean/
+collect/nces_edge/*/_api_cache/
+
 *.duckdb
 *.wal
 *.csv

@@ -1,65 +1,19 @@
-WITH public AS (
-    SELECT 
-        * RENAME(ncessch AS nces), 
-        public_private: 'public'
-    FROM nces.public
-), private AS (
-    SELECT 
-        * EXCLUDE(ppin), 
-        nces: '0000' || ppin, 
-        public_private: 'private'
-    FROM nces.private
-),
-nces_nation AS (
-    SELECT 
-        nces,
-        nces_name: name,
-        address: street,
-        city: city,
-        state_abbr: state,
-        zip: zip[1:5],
-        fips: cnty,
-        latitude: lat,
-        longitude: lon,
-        public_private,
-        congressional_district: cd,
-        cbsa: cbsa,
-        state_legislature_lower: sldl,
-        state_legislature_upper: sldu
-    FROM public 
-    UNION ALL BY NAME 
-    FROM private
-), combined AS (
-    SELECT 
-        nces,
-        state_school_id,
-        nces_name: COALESCE(s.nces_name, n.nces_name),
-        address: COALESCE(s.address, n.address),
-        city: COALESCE(s.city, n.city),
-        state_abbr: COALESCE(s.state_abbr, n.state_abbr),
-        zip: COALESCE(s.zip, n.zip),
-        fips: COALESCE(s.fips, n.fips),
-        latitude,
-        longitude,
-        low_grade,
-        high_grade,
-        public_private: COALESCE(s.public_private, n.public_private),
-        congressional_district,
-        cbsa,
-        state_legislature_lower,
-        state_legislature_upper
-    FROM nces.school s
-    FULL JOIN nces_nation n USING (nces)
+WITH latest AS (
+    SELECT *
+    FROM nces.school_directory
+    QUALIFY row_number() OVER (
+        PARTITION BY nces_school_id ORDER BY school_year DESC
+    ) = 1
 )
-SELECT 
-    nces,
+SELECT
+    nces: nces_school_id,
     state_school_id,
     nces_name,
     name: nces_name
         .lower()
         .regexp_replace('\.|''|\:|,', '', 'g')
         -- this is a Python UDF that removes spaces between single letters
-        .tighten() 
+        .tighten()
         .regexp_replace('-|\\|\/', ' ', 'g')
         .regexp_replace(' \(the\) ', ' ')
         .regexp_replace('\(|\)', '', 'g')
@@ -111,8 +65,8 @@ SELECT
     low_grade,
     high_grade,
     public_private,
-    nces_address: address,
-    address: address
+    nces_address: street_address,
+    address: street_address
         .lower()
         .regexp_replace('\.', '', 'g'),
     nces_city: city,
@@ -126,4 +80,4 @@ SELECT
     cbsa,
     state_legislature_lower,
     state_legislature_upper
-FROM combined
+FROM latest

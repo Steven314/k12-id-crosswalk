@@ -32,11 +32,13 @@ class Crosswalk:
         # the tables to be created.
         self.table_names = ["ceeb", "nces", "cb_match"]
 
-        # the required DuckDB files.
-        self.db_names = ["ceeb", "geography", "nces"]
-
+        # the required DuckDB files. `nces` lives outside clean-data/ --
+        # collect/nces.py vendors the nces-edge pipeline, which writes its
+        # combined school_directory view straight to combined.duckdb.
         self.db_paths = [
-            os.path.join(clean_data_dir, db + ".duckdb") for db in self.db_names
+            os.path.join(clean_data_dir, "ceeb.duckdb"),
+            os.path.join(clean_data_dir, "geography.duckdb"),
+            os.path.join("collect", "nces_edge", "combined.duckdb"),
         ]
 
     def attach_dbs(self):
