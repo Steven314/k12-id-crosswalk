@@ -20,45 +20,46 @@ together).
 ```
 k12-id-crosswalk/
   collect/
-    ceeb.py              # College Board K-12 CEEB code scrape
-    nces.py               # NCES EDGE public/private school geocode + search data
-    census/
-      school_districts.py # Census TIGER UNSD shapefiles
-      counties.py          # Census TIGER county shapefiles
-      states.py             # Census TIGER state shapefiles
-      zip_codes.py          # Census TIGER ZCTA shapefiles
+    ceeb.py               # thin entrypoint into collect/ceeb_utils/
+    ceeb_utils/             # College Board K-12 CEEB code scraper (Playwright grabs
+                             #   an API key, then the actual codes come from the API)
+    nces.py                # thin entrypoint into collect/nces_edge/
+    nces_edge/              # vendored nces-edge pipeline (own README) -- fetches,
+                             #   cleans, and combines EDGE/CCD/PSS into a single
+                             #   `school_directory` view in combined.duckdb
   crosswalk/
-    build.py              # Crosswalk class: matches CEEB <-> NCES records
-    sql/                   # SQL used to build/normalize/match tables
-    README.md              # matching methodology notes
-  utils/                  # shared DuckDB/download/scrape helpers
+    build.py               # Crosswalk class: matches CEEB <-> NCES records
+    sql/                    # SQL used to build/normalize/match tables
+    README.md               # matching methodology notes
+  utils/                   # duckdb.py, the DuckDB wrapper shared by collect/ceeb.py,
+                            #   collect/ceeb_utils/, and crosswalk/build.py
 ```
 
-- `raw-data/`, `extracted-zips/`, `clean-data/` hold downloaded/intermediate
-  artifacts and are gitignored -- **no data is committed to version control**,
-  by design. Regenerate via the `just` recipes below.
-- `clean-data/*.duckdb` holds one DuckDB file per source (`ceeb`, `nces`,
-  `geography`); `crosswalk/build.py` attaches all of them and writes the final
-  crosswalk to `crosswalk/school_crosswalk.csv`.
+- Each source manages its own raw/intermediate artifacts and DuckDB file
+  under its own `collect/` subpackage, gitignored -- **no data is committed
+  to version control**, by design. Regenerate via the `just` recipes below.
+  `collect/ceeb_utils/` writes `raw/` and `ceeb.duckdb`; `collect/nces_edge/`
+  (own README) writes `raw/`, `clean/`, `_api_cache/` per source, and
+  `combined.duckdb`. `crosswalk/build.py` attaches both (NCES under an explicit
+  `nces` alias) and writes the final crosswalk to
+  `crosswalk/school_crosswalk.csv`.
 
 ## Usage
 
 ```bash
-just setup              # install deps + Playwright's chromium (needed by build-ceeb)
-just build-geography   # school districts, counties, states, ZCTAs
-just build-nces         # NCES EDGE public/private school data
-just build-ceeb          # College Board K-12 CEEB codes
-just crosswalk            # match CEEB <-> NCES and write the crosswalk CSV
+just setup       # install deps + Playwright's chromium (needed by build-ceeb to grab an API key)
+just build-nces   # NCES EDGE/CCD/PSS public + private school data
+just build-ceeb    # College Board K-12 CEEB codes
+just crosswalk       # match CEEB <-> NCES and write the crosswalk CSV
 ```
 
 ## Sources
 
 - [CEEB](https://satsuite.collegeboard.org/k12-educators/tools-resources/k12-school-code-search) -- College Board K-12 school code search (scraped)
 - [NCES EDGE](https://nces.ed.gov/programs/edge/Geographic/SchoolLocations) -- public/private school geocode data; also carries `state_school_id`
-- [US Census Bureau TIGER/Line](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html) -- school district, county, state, ZCTA geometries
 
-At the K-12 level, individual schools are connected to their district (via
-LEA/NCES district code) in addition to ZIP, county, and state.
+At the K-12 level, individual schools are connected to their district via
+LEA/NCES district code.
 
 ### Known open questions
 

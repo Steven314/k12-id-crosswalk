@@ -4,9 +4,9 @@ __pycache__/
 *.gz
 
 # fetched/generated data -- reproducible via the collect/crosswalk scripts, not version controlled
-raw-data/
-extracted-zips/
-clean-data/
+
+# collect/ceeb.py manages its own raw dir
+collect/ceeb_utils/raw/
 
 # vendored nces-edge manages its own raw/clean dirs and API cache per source
 collect/nces_edge/*/raw/

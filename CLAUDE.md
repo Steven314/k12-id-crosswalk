@@ -12,32 +12,40 @@ matching was dropped; only the K-12 side survived the port.
 Two layers, not the simple single-source fetch/clean shape:
 
 ```
-collect/ceeb.py, collect/nces.py, collect/census/*.py
-    -> download/scrape each source, load into clean-data/<source>.duckdb
+collect/ceeb.py -> collect/ceeb_utils/
+    -> scrapes College Board's CEEB code search (Playwright grabs an API key,
+       then the codes come from the API directly), loads into
+       collect/ceeb_utils/ceeb.duckdb (own raw/ dir, gitignored)
+
+collect/nces.py -> collect/nces_edge/
+    -> vendored nces-edge pipeline (own README): fetches/cleans EDGE, CCD, PSS
+       and combines them into a `school_directory` view in
+       collect/nces_edge/combined.duckdb (own raw/clean/api-cache dirs, also
+       gitignored)
 
 crosswalk/build.py
-    -> attaches clean-data/{ceeb,nces,geography}.duckdb
+    -> attaches collect/ceeb_utils/ceeb.duckdb and
+       collect/nces_edge/combined.duckdb (aliased as `nces`)
     -> normalizes names via crosswalk/sql/*.sql
     -> iterative exact matching, then (optionally) fuzzy/duplicate matching
     -> writes crosswalk/school_crosswalk.csv
 ```
 
-`utils/` holds shared helpers: `duckdb.py` (DuckDB wrapper), `conditionals.py`
-(idempotent download/extract), `census.py` (TIGER shapefile base class),
-`ceeb.py` (CEEB scrapers), `nces.py` (NCES EDGE downloader + scraper).
+Each source manages its own raw/intermediate artifacts and DuckDB file under
+its own `collect/` subpackage rather than a shared `raw-data/`/`clean-data/`
+dir. All are gitignored -- **no data is committed to version control, by
+design**. Everything is reproducible via the `just` recipes.
 
-`raw-data/`, `extracted-zips/`, `clean-data/` are gitignored -- **no data is
-committed to version control, by design**. Everything is reproducible via the
-`just` recipes.
+`utils/` holds `duckdb.py`, the DuckDB wrapper shared by `collect/ceeb.py`,
+`collect/ceeb_utils/`, and `crosswalk/build.py`.
 
 ## Commands
 
 ```bash
-just setup               # install deps + Playwright's chromium (needed by build-ceeb)
-just build-geography    # school districts, counties, states, ZCTAs
-just build-nces          # NCES EDGE public/private school data
-just build-ceeb           # College Board K-12 CEEB codes
-just crosswalk             # match CEEB <-> NCES, write the crosswalk CSV
+just setup       # install deps + Playwright's chromium (needed by build-ceeb)
+just build-nces   # NCES EDGE/CCD/PSS public + private school data
+just build-ceeb    # College Board K-12 CEEB codes
+just crosswalk       # match CEEB <-> NCES, write the crosswalk CSV
 ```
 
 ## Formatting & Commits

@@ -17,7 +17,7 @@ Mark Davenport's is probably the best available resource, but I would like to do
 Davenport links to a [PDF](https://brevard.edu/wp-content/uploads/2020/08/ceeb-lookup-masterlist.pdf) from 2020 which has CEEB codes with name, state, and ZIP code, but I don't know if that is reliable or very up-to-date.
 (It is also 1,742 pages long :expressionless:)
 Davenport also link to an NCAA webpage that can give the ZIP, state, city, street address, and name from a CEEB code.
-Pulling all of those is a pain and takes a long time. (See `utils/ceeb.py`'s `CEEB_NCAA` -- currently unused pending review of faster alternatives.)
+Pulling all of those is a pain and takes a long time. (This approach has since been dropped in favor of pulling directly from College Board's own API -- see `collect/ceeb_utils/scraper.py`.)
 
 ### Issues
 

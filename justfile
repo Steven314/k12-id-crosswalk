@@ -7,25 +7,6 @@ setup:
 duck:
     duckdb -ui
 
-# Build all of the geography
-build-geography: build-school-districts build-counties build-states build-zctas
-
-# Build the school districts geography
-build-school-districts:
-    python -m collect.census.school_districts
-
-# Build the county geography
-build-counties:
-    python -m collect.census.counties
-
-# Build the state geography
-build-states:
-    python -m collect.census.states
-
-# Build the ZCTA geography
-build-zctas:
-    python -m collect.census.zip_codes
-
 # Build the NCES data
 build-nces:
     python -m collect.nces

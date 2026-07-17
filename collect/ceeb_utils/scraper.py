@@ -43,7 +43,7 @@ class CEEBHighSchool:
 
         self.page_size = page_size
 
-        self.storage_path = os.path.join("extracted-zips", "ceeb")
+        self.storage_path = os.path.join("collect", "ceeb_utils", "raw")
 
         self.table_name = "school"
 

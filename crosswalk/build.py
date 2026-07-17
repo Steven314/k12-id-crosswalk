@@ -11,7 +11,6 @@ class Crosswalk:
     def __init__(
         self,
         duck: DuckDB,
-        clean_data_dir: str,
         crosswalk_sql_dir: str,
     ):
         self.duck = duck
@@ -32,15 +31,14 @@ class Crosswalk:
         # the tables to be created.
         self.table_names = ["ceeb", "nces", "cb_match"]
 
-        # the required DuckDB files. `nces` lives outside clean-data/ --
-        # collect/nces.py vendors the nces-edge pipeline, which writes its
-        # combined school_directory view straight to combined.duckdb. It's
-        # attached under an explicit `nces` alias since DuckDB would
-        # otherwise name the schema after the file (`combined`), and the SQL
-        # in crosswalk/sql/ qualifies everything as `nces.*`.
+        # the required DuckDB files. Both `collect/ceeb.py` and
+        # `collect/nces.py` write straight into their own collect/*
+        # subpackage rather than a shared clean-data/ dir. `nces` is attached
+        # under an explicit alias since DuckDB would otherwise name the
+        # schema after the file (`combined`), and the SQL in crosswalk/sql/
+        # qualifies everything as `nces.*`.
         self.db_paths = [
-            (os.path.join(clean_data_dir, "ceeb.duckdb"), None),
-            # (os.path.join(clean_data_dir, "geography.duckdb"), None),
+            (os.path.join("collect", "ceeb_utils", "ceeb.duckdb"), None),
             (os.path.join("collect", "nces_edge", "combined.duckdb"), "nces"),
         ]
 
@@ -527,7 +525,6 @@ if __name__ == "__main__":
     with DuckDB(os.path.join("crosswalk", "schools.duckdb")) as duck:
         crosswalk = Crosswalk(
             duck=duck,
-            clean_data_dir="clean-data",
             crosswalk_sql_dir=os.path.join("crosswalk", "sql"),
         )
 
