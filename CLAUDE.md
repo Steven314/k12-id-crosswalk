@@ -33,18 +33,12 @@ committed to version control, by design**. Everything is reproducible via the
 ## Commands
 
 ```bash
+just setup               # install deps + Playwright's chromium (needed by build-ceeb)
 just build-geography    # school districts, counties, states, ZCTAs
 just build-nces          # NCES EDGE public/private school data
 just build-ceeb           # College Board K-12 CEEB codes
 just crosswalk             # match CEEB <-> NCES, write the crosswalk CSV
 ```
-
-## Known open questions
-
-`utils/ceeb.py`'s `CEEB_NCAA` (NCAA-site disambiguation for same-named
-schools) is intentionally unused right now -- it works but is slow
-(~47k-query multi-day scrape). Don't re-enable it without checking whether a
-faster/better source has since been found.
 
 ## Formatting & Commits
 

@@ -1,3 +1,8 @@
+# Install Python deps and the Playwright browser CEEB collection needs
+setup:
+    pip install -r requirements.txt
+    playwright install chromium
+
 # Open a DuckDB UI w/ :memory:
 duck:
     duckdb -ui

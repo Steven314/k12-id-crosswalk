@@ -44,6 +44,7 @@ k12-id-crosswalk/
 ## Usage
 
 ```bash
+just setup              # install deps + Playwright's chromium (needed by build-ceeb)
 just build-geography   # school districts, counties, states, ZCTAs
 just build-nces         # NCES EDGE public/private school data
 just build-ceeb          # College Board K-12 CEEB codes
@@ -61,12 +62,13 @@ LEA/NCES district code) in addition to ZIP, county, and state.
 
 ### Known open questions
 
-- **NCAA enrichment** (`utils/ceeb.py`'s `CEEB_NCAA`) is currently unused. It
-  disambiguates same-named schools by attaching address/city/state/ZIP from
-  the NCAA eligibility site to a CEEB code, but the scrape is slow (a
-  multi-day, ~47,000-query process). A faster or more reliable
-  disambiguation source may exist -- worth researching before re-enabling,
-  replacing, or dropping it for good.
+- **The crosswalk is not guaranteed 1:1 on NCES ID.** ~136 NCES IDs are
+  matched to more than one CEEB code (max observed: 3). This is a real
+  characteristic of the source data, not a matching bug: NCES's Private
+  School Universe Survey sometimes issues one ID per institution/network
+  while College Board issues a separate CEEB code per testing
+  site/program/campus. Consumers doing a naive `join ... using (nces)` and
+  expecting one row per NCES ID should dedupe or aggregate first.
 
 ## Tools & Software
 

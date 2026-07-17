@@ -1,34 +1,31 @@
 import json
 import os
-import re
 import time
-from typing import Any, List
+from typing import Any, List, Tuple
 
 import polars as pl
-from bs4 import BeautifulSoup
-from selenium.common.exceptions import NoSuchElementException
-from selenium.webdriver import ActionChains
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.ui import Select
-from selenium.webdriver.support.wait import WebDriverWait
-from seleniumwire import webdriver
+import requests
+from playwright.sync_api import sync_playwright
 
 from utils.duckdb import DuckDB
 
 # The K-12 school CEEB codes are six digits. There is no publicly available
-# nationwide index of these -- this scrapes the College Board's own K-12 code
-# search tool.
+# nationwide index of these -- this pulls from the College Board's own K-12
+# code search tool.
 #
-# NOTE: CEEB_NCAA (below) is currently unused pending a source review -- it
-# works (attaches address/city/state/ZIP to a CEEB code via the NCAA
-# eligibility site, which helps disambiguate same-named schools) but is slow
-# (a multi-day, ~47k-query scrape). A faster/more reliable disambiguation
-# source may exist; revisit before re-enabling.
+# The tool's UI calls a JSON API
+# (organization.cds-prod.collegeboard.org/pine/aisearch) directly with a static
+# `x-api-key` header -- no session cookies, no WAF challenge. That key is baked
+# into the front-end (it's already present on the very first request the page
+# fires, before any user interaction, and is identical across cold browser
+# sessions), not derived per-request from client characteristics. So rather
+# than driving the search UI with Selenium for all ~57 states/territories, a
+# single headless Playwright page load captures the key (and the dropdown's
+# state list) once, and the rest of the fetching happens over plain HTTP.
 
 
 class CEEBHighSchool:
-    def __init__(self, duck: DuckDB, timeout_limit: int = 20):
+    def __init__(self, duck: DuckDB, timeout_limit: int = 20, page_size: int = 250):
         # initial URL of the page
         self.url = (
             "https://satsuite.collegeboard.org/"
@@ -37,11 +34,14 @@ class CEEBHighSchool:
             "k12-school-code-search"
         )
 
-        self.timeout_limit = timeout_limit
+        self.select_selector = "select[id^='apricot_select__r_4']"
+        self.submit_selector = ".cb-btn-primary"
+        self.results_selector = "ul.cb-text-list.cb-text-list-feature"
 
-        # an index for the state selected.
-        self.state_index = 0
-        self.n_states = 57
+        self.timeout_limit = timeout_limit
+        self.timeout_ms = timeout_limit * 1000
+
+        self.page_size = page_size
 
         self.storage_path = os.path.join("extracted-zips", "ceeb")
 
@@ -50,105 +50,132 @@ class CEEBHighSchool:
         self.duck = duck
 
     def __enter__(self):
-        self.driver = webdriver.Chrome()
-        self.driver.get(self.url)
-
-        self.wait = WebDriverWait(
-            self.driver,
-            timeout=self.timeout_limit,
-            poll_frequency=1,
-            ignored_exceptions=[Exception],
-        )
-
-        # dismiss the cookies popup
-        cookies_reject = self.wait.until(
-            EC.element_to_be_clickable((By.ID, "onetrust-reject-all-handler"))
-        )
-        cookies_reject.click()
-
-        # reload manually to avoid the weird refresh issue when rejecting
-        # cookies.
-        self.driver.get(self.url)
+        self.capture_session()
 
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):  # type: ignore
-        self.driver.quit()
+        pass
 
-    def select_dropdown(self):
-        wait = WebDriverWait(
-            self.driver,
-            timeout=self.timeout_limit,
-            poll_frequency=1,
-            ignored_exceptions=[Exception],
-        )
+    def capture_session(self):
+        """Drive the search UI once, headless, to capture the `aisearch`
+        endpoint's URL, `x-api-key`, and the dropdown's state list -- then
+        the rest of the fetching happens over plain HTTP.
+        """
 
-        dropdown_menu = wait.until(
-            EC.presence_of_element_located((By.ID, "apricot_select_4"))
-        )
+        captured: List[Any] = []
 
-        self.select = Select(dropdown_menu)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page()
 
-    def choose_next_state(self):
-        self.state_index += 1
-        self.select.select_by_index(self.state_index)
+            page.goto(self.url, wait_until="load")
 
-        print(f"choosing index: {self.state_index=}")
+            # dismiss the cookies popup, if present, and reload manually to
+            # avoid the weird refresh issue when rejecting cookies.
+            try:
+                page.click("#onetrust-reject-all-handler", timeout=self.timeout_ms)
+                page.goto(self.url, wait_until="load")
+            except Exception:
+                pass
 
-        self.state_name = self.select.first_selected_option.text
+            page.wait_for_selector(self.select_selector, timeout=self.timeout_ms)
 
-    def click_submit(self):
-        self.driver.find_element(By.CLASS_NAME, "cb-btn-primary").click()
+            self.states: List[Tuple[str, str]] = [
+                (value, text)
+                for value, text in page.eval_on_selector_all(
+                    f"{self.select_selector} option",
+                    "els => els.map(e => [e.value, e.textContent.trim()])",
+                )
+                if value
+            ]
 
-    def pull_json(self):
-        self.file_path = os.path.join(self.storage_path, self.state_name + ".json")
+            page.on(
+                "request",
+                lambda r: captured.append(r) if "pine/aisearch" in r.url else None,
+            )
 
-        # The Marshall Islands apparently have no results which results in an
-        # error. Skip that case.
+            page.select_option(self.select_selector, index=1)
+            page.click(self.submit_selector)
 
-        if self.state_name == "Marshall Islands":
+            page.wait_for_selector(self.results_selector, timeout=self.timeout_ms)
+
+            browser.close()
+
+        if not captured:
+            raise RuntimeError(
+                "Could not capture an aisearch request from the browser session."
+            )
+
+        request = captured[0]
+        api_key = request.headers.get("x-api-key")
+
+        if not api_key:
+            raise RuntimeError("Captured aisearch request had no x-api-key header.")
+
+        self.aisearch_url = request.url.split("?")[0]
+        self.headers = {
+            "x-api-key": api_key,
+            "user-agent": request.headers.get("user-agent", ""),
+            "referer": request.headers.get("referer", self.url),
+        }
+
+    def fetch_state(self, state_abbr: str) -> List[dict[str, Any]]:
+        """Page through every K12 result for a state/territory."""
+
+        responses: List[dict[str, Any]] = []
+        offset = 0
+        total = None
+
+        while total is None or offset < total:
+            params = {
+                "aidomain": "K12",
+                "aistatus": 2,
+                "from": offset,
+                "size": self.page_size,
+                "sort": "org_id",
+                "iso": "US",
+                "state": state_abbr,
+            }
+
+            response = requests.get(
+                self.aisearch_url,
+                headers=self.headers,
+                params=params,
+                timeout=self.timeout_limit,
+            )
+            response.raise_for_status()
+
+            data = response.json()
+            responses.append(data)
+
+            total = data["hits"]["total"]
+            offset += self.page_size
+
+        return responses
+
+    def pull_json(self, state_abbr: str, state_name: str):
+        self.file_path = os.path.join(self.storage_path, state_name + ".json")
+
+        if os.path.exists(self.file_path):
             return
 
-        if not os.path.exists(self.file_path):
-            self.click_submit()
+        responses = self.fetch_state(state_abbr)
 
-            wait = WebDriverWait(
-                self.driver,
-                timeout=self.timeout_limit,  # the larger states take longer.
-                poll_frequency=1,
-                ignored_exceptions=[Exception],
-            )
+        if not os.path.exists(self.storage_path):
+            os.makedirs(self.storage_path)
 
-            # just to make the process wait for it to finish loading.
-            result_wait = wait.until(
-                EC.presence_of_element_located(
-                    (By.CSS_SELECTOR, "ul.cb-text-list.cb-text-list-feature")
-                )
-            )
+        with open(self.file_path, "w") as f:
+            json.dump(responses, f, indent=2)
 
-            result_number = int(result_wait.get_property("childElementCount"))  # type: ignore
-            print(result_number)
+    def process(self):
+        for state_abbr, state_name in self.states:
+            print(f"fetching {state_name} ({state_abbr})")
 
-            # gather the responses as JSON
-            responses: List[dict[str, Any]] = []
-            for request in self.driver.requests:
-                if (
-                    "https://organization.cds-prod.collegeboard.org/pine/aisearch"
-                    in request.url
-                ):
-                    responses.append(
-                        json.loads(request.response.body.decode())  # type: ignore
-                    )
+            self.pull_json(state_abbr, state_name)
 
-            # clear the requests list for the next iteration
-            del self.driver.requests
-
-            # save the data as a JSON file.
-            if not os.path.exists(self.storage_path):
-                os.mkdir(self.storage_path)
-
-            with open(self.file_path, "w") as f:
-                json.dump(responses, f, indent=2)
+            # wait a bit to be polite
+            time.sleep(0.25)
 
     def collect_data(self) -> pl.DataFrame:
         # convert build the table from JSON with DuckDB
@@ -186,241 +213,9 @@ class CEEBHighSchool:
 
         return self.data
 
-    def process(self):
-        while self.state_index < self.n_states:
-            print(f"while loop: {self.state_index=}")
-            self.select_dropdown()
-
-            # state index is iterated in choosing the next state
-            self.choose_next_state()
-
-            self.pull_json()
-
-            # wait a bit to be safe
-            time.sleep(0.5)
-
     def append_to_duckdb(self):
         data = self.data  # type: ignore # noqa: F841
         sql = "SELECT * FROM data"
 
         # Because of a scope issue, the DuckDB wrapper must be bypassed.
         self.duck.duck.execute(f"create or replace table {self.table_name} as ({sql})")
-
-
-class CEEB_NCAA:
-    """Attaches address/city/state/ZIP to a CEEB code via the NCAA eligibility
-    site, to help disambiguate same-named schools. Currently unused (see
-    module docstring) -- kept in place pending review of faster alternatives.
-    """
-
-    def __init__(self, timeout_limit: int = 20):
-        # initial URL of the page
-        self.url = (
-            "https://web3.ncaa.org/"
-            "hsportal/"
-            "exec/"
-            "hsAction?hsActionSubmit=searchHighSchool"
-        )
-
-        self.timeout_limit = timeout_limit
-
-        self.storage_file = os.path.join("extracted-zips", "ceeb_ncaa.ndjson")
-
-        if not os.path.exists("extracted-zips"):
-            os.mkdir("extracted-zips")
-
-        if os.path.exists(self.storage_file):
-            self.old_data = pl.read_ndjson(
-                self.storage_file,
-                schema=dict(
-                    {
-                        "ncaa_code": pl.String,
-                        "ceeb_code": pl.String,
-                        "name": pl.String,
-                        "address": pl.String,
-                        "city": pl.String,
-                        "state": pl.String,
-                        "zip": pl.String,
-                        "message": pl.String,
-                    }
-                ),
-            )
-            self.processed_ceebs: List[str] = self.old_data["ceeb_code"].to_list()
-
-        else:
-            self.processed_ceebs: List[str] = []
-
-        self.table_name = "ncaa_school"
-
-    def search_ceeb_code(self, ceeb: str):
-        wait = WebDriverWait(
-            self.driver,
-            timeout=self.timeout_limit,
-            poll_frequency=0.25,
-            ignored_exceptions=[Exception],
-        )
-
-        # find the text box
-        ceeb_text_box = wait.until(
-            EC.presence_of_element_located((By.ID, "ceebCodeOnCrsDispId"))
-        )
-
-        # clear any prior input
-        ceeb_text_box.clear()
-
-        # enter the CEEB code
-        ActionChains(self.driver).send_keys_to_element(ceeb_text_box, ceeb).perform()
-
-        # hit "Search"
-        self.driver.find_element(by=By.NAME, value="hsActionSubmit").click()
-
-    def pull_table(self, ceeb: str) -> dict[str, str | None]:
-        wait = WebDriverWait(
-            self.driver,
-            timeout=self.timeout_limit,
-            poll_frequency=0.25,
-            ignored_exceptions=[Exception],
-        )
-
-        table = wait.until(
-            EC.any_of(
-                EC.presence_of_element_located(
-                    (
-                        By.CSS_SELECTOR,
-                        "div.panelsStayOpenHsSummary.accordion-collapse.collapse.show",
-                    )
-                ),
-                EC.presence_of_element_located((By.CSS_SELECTOR, "span.error")),
-            )
-        )
-
-        try:
-            # this will intentionally fail if it is not found
-            table = table.find_element(  # type: ignore
-                by=By.CSS_SELECTOR,
-                value="table.table.table-sm.table-bordered.border-primary",
-            )
-
-            rows = BeautifulSoup(
-                str(table.get_attribute("innerHTML")),  # type: ignore
-                "html.parser",
-            ).find_all("tr")
-
-            data_pre: dict[str, str] = dict(
-                [
-                    [
-                        td.get_text(separator="<br>", strip=True)  # type: ignore
-                        for td in row.find_all("td")  # type: ignore
-                    ]
-                    for row in rows[1:5]
-                ]
-            )
-
-            address_parts: re.Match[str] = re.match(
-                "(.*)<br>(.*)<br>(\\w\\w)  - (\\d+)",
-                str(data_pre.get("Address")),
-            )  # type: ignore
-
-            # transform the address box to address, city, state, zip separately
-            data: dict[str, str | None] = dict(
-                {
-                    "ncaa_code": data_pre.get("NCAA High School Code"),
-                    "ceeb_code": data_pre.get("CEEB Code"),
-                    "name": data_pre.get("High School Name"),
-                    "address": address_parts.group(1),
-                    "city": address_parts.group(2),
-                    "state": address_parts.group(3),
-                    "zip": address_parts.group(4),
-                    "message": None,
-                }
-            )
-
-        except NoSuchElementException:
-            # capture the error message in case it shows anything interesting
-            error = self.driver.find_elements(By.CSS_SELECTOR, "span.error")[0]  # type: ignore
-
-            data: dict[str, str | None] = dict(
-                {
-                    "ncaa_code": None,
-                    "ceeb_code": ceeb,
-                    "name": None,
-                    "address": None,
-                    "city": None,
-                    "state": None,
-                    "zip": None,
-                    "message": error.get_attribute("innerText"),  # type: ignore
-                }
-            )
-
-        return data
-
-    def return_to_search(self):
-        self.driver.back()
-
-    def process(self, ceeb: str):
-        # if the data is not known, download it and append it to the list
-        start = time.time()
-        self.search_ceeb_code(ceeb)
-
-        data = self.pull_table(ceeb)
-
-        self.new_data_list.append(data)
-
-        self.return_to_search()
-
-        end = time.time()
-        time_taken = end - start
-
-        print(f"CEEB {ceeb} in {time_taken:.02f} seconds.")
-
-    def iterate(self, ceebs: List[str]):
-        self.new_data_list: List[dict[str, str | None]] = []
-
-        ceebs_needed = list(filter(lambda x: x not in self.processed_ceebs, ceebs))
-
-        print(f"This will fetch {len(ceebs_needed)} CEEB codes from the web.")
-
-        if len(ceebs_needed) != 0:
-            self.driver = webdriver.Chrome()
-            self.driver.get(self.url)
-
-            for ceeb in ceebs_needed:
-                self.process(ceeb)
-
-            self.driver.close()
-
-        self.new_data = pl.from_dicts(
-            self.new_data_list,
-            schema=dict(
-                {
-                    "ncaa_code": None,
-                    "ceeb_code": None,
-                    "name": None,
-                    "address": None,
-                    "city": None,
-                    "state": None,
-                    "zip": None,
-                    "message": None,
-                }
-            ),
-        )
-
-    def combine_data(self):
-        if hasattr(self, "old_data"):
-            self.combined_data = self.old_data.vstack(self.new_data)
-        else:
-            self.combined_data = self.new_data
-
-    def write_ndjson(self):
-        self.combined_data.sort("ceeb_code").write_ndjson(self.storage_file)
-
-    def append_to_duckdb(self, duck: DuckDB, quiet: bool = True):
-        data = pl.read_ndjson(self.storage_file)
-
-        if not quiet:
-            print(data)
-
-        sql = "SELECT * FROM data"
-
-        # Because of a scope issue, the DuckDB wrapper must be bypassed.
-        duck.duck.execute(f"create or replace table {self.table_name} as ({sql})")

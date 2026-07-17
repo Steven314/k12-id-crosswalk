@@ -9,28 +9,8 @@ WITH college_board AS (
         latitude,
         longitude
     FROM ceeb.school
-),
-ncaa AS (
-    SELECT 
-        ceeb: ceeb_code,
-        ceeb_name: name,
-        address,
-        city,
-        state_abbr: state,
-        zip
-    FROM ceeb.ncaa_school
-    WHERE ncaa_code IS NOT NULL
-),
-ncaa_new AS (
-    FROM ncaa 
-    ANTI JOIN college_board USING (ceeb)
-),
-combined AS (
-    FROM college_board 
-    UNION ALL BY NAME 
-    FROM ncaa_new
 )
-SELECT 
+SELECT
     ceeb,
     ceeb_name,
     name: ceeb_name
@@ -89,4 +69,4 @@ SELECT
     zip,
     latitude,
     longitude
-FROM combined
+FROM college_board
