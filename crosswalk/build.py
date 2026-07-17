@@ -34,16 +34,19 @@ class Crosswalk:
 
         # the required DuckDB files. `nces` lives outside clean-data/ --
         # collect/nces.py vendors the nces-edge pipeline, which writes its
-        # combined school_directory view straight to combined.duckdb.
+        # combined school_directory view straight to combined.duckdb. It's
+        # attached under an explicit `nces` alias since DuckDB would
+        # otherwise name the schema after the file (`combined`), and the SQL
+        # in crosswalk/sql/ qualifies everything as `nces.*`.
         self.db_paths = [
-            os.path.join(clean_data_dir, "ceeb.duckdb"),
-            os.path.join(clean_data_dir, "geography.duckdb"),
-            os.path.join("collect", "nces_edge", "combined.duckdb"),
+            (os.path.join(clean_data_dir, "ceeb.duckdb"), None),
+            # (os.path.join(clean_data_dir, "geography.duckdb"), None),
+            (os.path.join("collect", "nces_edge", "combined.duckdb"), "nces"),
         ]
 
     def attach_dbs(self):
-        for path in self.db_paths:
-            self.duck.attach_db(path)
+        for path, alias in self.db_paths:
+            self.duck.attach_db(path, alias=alias)
 
     def create_school_tables(self):
         def tighten(string: str) -> str:
@@ -99,7 +102,7 @@ class Crosswalk:
 
                 exclude = f"EXCLUDE ({', '.join(excluding_expanded)})"
 
-            strength = f"strength: '{id}) {', '.join(using)}'"
+            strength = f"strength: '{id}) exact match: {', '.join(using)}'"
 
             exact = (
                 f"exact_{id} AS (\n"
@@ -174,16 +177,24 @@ class Crosswalk:
             ["name", "state_abbr", "zip"],
         )
 
-        round_6 = iterate(
-            "6",
-            ["address", "city", "zip"],
-            "non_5_ceeb",
-            "non_5_nces",
-            ["name", "state_abbr"],
-            ["name", "state_abbr"],
-        )
+        # round_6 (name + state only, no address/city/zip) is disabled: it
+        # matches purely on same name + same state, which produces a lot of
+        # false positives whenever two unrelated schools share a name within
+        # a state (documented in crosswalk/README.md's "Issues" section --
+        # e.g. two Cathedral High Schools in Texas, 761 miles apart, got
+        # matched to each other). 76% of its 158 matches were >5 miles apart
+        # and 52% were >20 miles apart on a spot check. Left unmatched here
+        # for a future spatial-distance-based tiebreaker round instead.
+        # round_6 = iterate(
+        #     "6",
+        #     ["address", "city", "zip"],
+        #     "non_5_ceeb",
+        #     "non_5_nces",
+        #     ["name", "state_abbr"],
+        #     ["name", "state_abbr"],
+        # )
 
-        rounds = [round_1, round_2, round_3, round_4, round_5, round_6]
+        rounds = [round_1, round_2, round_3, round_4, round_5]
 
         union = " union all by name\n    ".join(
             [f"from exact_{i + 1}" for i in range(len(rounds))]
@@ -216,7 +227,108 @@ class Crosswalk:
         else:
             self.duck.create_table_query("unique_exact_matches", sql)
 
+            # everything still unmatched after the direct College Board IDs
+            # and the exact-match rounds above -- input for spatial_matching.
+            self.duck.create_table_query(
+                "unmatched_ceeb_after_rounds",
+                "from ceeb "
+                "anti join cb_match using (ceeb) "
+                "anti join unique_exact_matches using (ceeb)",
+            )
+            self.duck.create_table_query(
+                "unmatched_nces_after_rounds",
+                "from nces "
+                "anti join cb_match using (nces) "
+                "anti join unique_exact_matches using (nces)",
+            )
+
             return self.duck.sql("from unique_exact_matches").pl()
+
+    def spatial_matching(
+        self, max_miles: float = 2, min_similarity: float = 0.85
+    ) -> pl.DataFrame:
+        """Nearest-neighbor tiebreaker for CEEB/NCES records the exact-match
+        rounds couldn't resolve, using coordinates + name similarity.
+
+        Requires `iterative_exact_matching` to have run first (it populates
+        `unmatched_ceeb_after_rounds`/`unmatched_nces_after_rounds`).
+
+        A candidate pair must, within the same state:
+          - be within `max_miles` of each other (haversine, via the spatial
+            extension's `ST_Distance_Sphere`)
+          - have a Jaro-Winkler name similarity >= `min_similarity`
+          - agree on whether either name contains a term that marks it as
+            not a K-12 school (college/university/institute/JJAEP/
+            correctional/detention) -- otherwise a nearby community college
+            or JJAEP can out-similarity a real K-12 match
+          - be each other's single nearest candidate (mutual nearest
+            neighbor), which also guarantees a 1:1 result with no name
+            needing to be deduplicated afterward
+
+        These thresholds were picked by spot-checking the resulting matches
+        by hand against College Board's/NCES's own listings -- a 5-mile
+        cutoff recovered more matches but let through same-town, different-
+        school false positives on generic names (e.g. "Evangel Christian
+        Academy" vs "Arnold Christian Academy", ~5 miles apart in Maryland).
+        2 miles was the point where the remaining edge cases looked like
+        ordinary ambiguity (co-located sister campuses, different grade
+        bands) rather than clearly wrong matches.
+        """
+
+        self.duck.install_and_load_extension("spatial", use_https=True)
+
+        # names that mark an institution as *not* comparable to a K-12
+        # school -- a candidate pair must agree on all of these (both have
+        # the term, or neither does) to be considered.
+        institution_words = [
+            "college",
+            "university",
+            "institute",
+            "jjaep",
+            "correctional",
+            "detention",
+        ]
+        guard = " AND ".join(
+            f"(contains(c.name, '{word}') = contains(n.name, '{word}'))"
+            for word in institution_words
+        )
+
+        sql = f"""
+            with candidates as (
+                select
+                    c.ceeb, n.nces,
+                    jaro_winkler_similarity(c.name, n.name) as similarity,
+                    ST_Distance_Sphere(
+                        ST_Point(c.longitude, c.latitude),
+                        ST_Point(n.longitude, n.latitude)
+                    ) / 1609.344 as miles
+                from unmatched_ceeb_after_rounds c
+                join unmatched_nces_after_rounds n using (state_abbr)
+                where c.latitude is not null and n.latitude is not null
+                  and {guard}
+            ),
+            filtered as (
+                select * from candidates
+                where miles <= {max_miles} and similarity >= {min_similarity}
+            ),
+            ranked as (
+                select *,
+                    row_number() over (partition by ceeb order by miles)
+                        as ceeb_rank,
+                    row_number() over (partition by nces order by miles)
+                        as nces_rank
+                from filtered
+            )
+            select
+                strength: '6) nearest match, <= {max_miles} miles + similar name',
+                ceeb, nces
+            from ranked
+            where ceeb_rank = 1 and nces_rank = 1
+        """
+
+        self.duck.create_table_query("spatial_matches", sql)
+
+        return self.duck.sql("from spatial_matches").pl()
 
     def build_crosswalk(self):
         self.duck.create_table_file(
@@ -243,7 +355,7 @@ class Crosswalk:
 
     def potential_duplicate_matching(self):
         def unmatched(tbl: str):
-            return f"from schools.{tbl} anti join unique_exact_matches using ({tbl})"
+            return f"from {tbl} anti join unique_exact_matches using ({tbl})"
 
         unmatched_ceeb = unmatched("ceeb")
         unmatched_nces = unmatched("nces")
@@ -299,12 +411,12 @@ class Crosswalk:
 
         self.duck.create_table_query(
             "unmatched_nces",
-            "from schools.nces anti join exact_matches using (nces)",
+            "from nces anti join exact_matches using (nces)",
         )
 
         self.duck.create_table_query(
             "unmatched_ceeb",
-            "from schools.ceeb anti join exact_matches using (ceeb)",
+            "from ceeb anti join exact_matches using (ceeb)",
         )
 
     def find_exact_matches(self):
@@ -423,6 +535,7 @@ if __name__ == "__main__":
 
         crosswalk.create_school_tables()
         crosswalk.iterative_exact_matching()
+        crosswalk.spatial_matching()
         crosswalk.build_crosswalk()
         crosswalk.save_crosswalk(
             csv_file=os.path.join("crosswalk", "school_crosswalk.csv")

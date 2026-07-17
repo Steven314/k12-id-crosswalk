@@ -1,4 +1,5 @@
-SELECT 
+SELECT
+    strength,
     ceeb,
     nces,
     state_school_id,
@@ -19,10 +20,14 @@ SELECT
     state_legislature_lower,
     state_legislature_upper
 FROM (
-  FROM cb_match 
+  FROM cb_match
   UNION ALL BY NAME (
-    SELECT ceeb, nces
+    SELECT strength, ceeb, nces
     FROM unique_exact_matches
+  )
+  UNION ALL BY NAME (
+    SELECT strength, ceeb, nces
+    FROM spatial_matches
   )
 )
 LEFT JOIN ceeb USING (ceeb)

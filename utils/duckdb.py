@@ -185,18 +185,22 @@ class DuckDB:
             "WHERE NOT internal"
         ).pl()
 
-    def attach_db(self, file: str):
+    def attach_db(self, file: str, alias: str | None = None):
         """Attach a DuckDB Database File
 
-        The database attaches according to the filename.
+        The database attaches under a schema named after the filename,
+        unless `alias` is given.
 
         Args:
             duck (duckdb.DuckDBPyConnection): DuckDB connection.
             file (str): Path to the file.
+            alias (str, optional): Schema name to attach under. Defaults to
+                the file's basename (DuckDB's own default).
         """
 
         if file.endswith(".duckdb"):
-            self.duck.execute(f"ATTACH IF NOT EXISTS '{file}'")
+            as_clause = f" AS {alias}" if alias else ""
+            self.duck.execute(f"ATTACH IF NOT EXISTS '{file}'{as_clause}")
 
     def create_fts_index(
         self,
