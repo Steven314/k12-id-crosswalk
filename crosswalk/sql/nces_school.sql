@@ -74,6 +74,8 @@ SELECT
     state_abbr,
     zip,
     fips,
+    locale,
+    locale_desc,
     latitude,
     longitude,
     congressional_district,

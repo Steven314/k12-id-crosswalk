@@ -15,6 +15,8 @@ SELECT
     latitude: coalesce(ceeb.latitude, nces.latitude),
     longitude: coalesce(ceeb.longitude, nces.longitude),
     public_private,
+    locale,
+    locale_desc,
     congressional_district,
     cbsa,
     state_legislature_lower,
