@@ -25,7 +25,9 @@ from utils.duckdb import DuckDB
 
 
 class CEEBHighSchool:
-    def __init__(self, duck: DuckDB, timeout_limit: int = 20, page_size: int = 250):
+    def __init__(
+        self, duck: DuckDB, timeout_limit: int = 20, page_size: int = 250
+    ):
         # initial URL of the page
         self.url = (
             "https://satsuite.collegeboard.org/"
@@ -74,12 +76,16 @@ class CEEBHighSchool:
             # dismiss the cookies popup, if present, and reload manually to
             # avoid the weird refresh issue when rejecting cookies.
             try:
-                page.click("#onetrust-reject-all-handler", timeout=self.timeout_ms)
+                page.click(
+                    "#onetrust-reject-all-handler", timeout=self.timeout_ms
+                )
                 page.goto(self.url, wait_until="load")
             except Exception:
                 pass
 
-            page.wait_for_selector(self.select_selector, timeout=self.timeout_ms)
+            page.wait_for_selector(
+                self.select_selector, timeout=self.timeout_ms
+            )
 
             self.states: List[Tuple[str, str]] = [
                 (value, text)
@@ -92,13 +98,17 @@ class CEEBHighSchool:
 
             page.on(
                 "request",
-                lambda r: captured.append(r) if "pine/aisearch" in r.url else None,
+                lambda r: (
+                    captured.append(r) if "pine/aisearch" in r.url else None
+                ),
             )
 
             page.select_option(self.select_selector, index=1)
             page.click(self.submit_selector)
 
-            page.wait_for_selector(self.results_selector, timeout=self.timeout_ms)
+            page.wait_for_selector(
+                self.results_selector, timeout=self.timeout_ms
+            )
 
             browser.close()
 
@@ -111,7 +121,9 @@ class CEEBHighSchool:
         api_key = request.headers.get("x-api-key")
 
         if not api_key:
-            raise RuntimeError("Captured aisearch request had no x-api-key header.")
+            raise RuntimeError(
+                "Captured aisearch request had no x-api-key header."
+            )
 
         self.aisearch_url = request.url.split("?")[0]
         self.headers = {
@@ -203,10 +215,20 @@ class CEEBHighSchool:
             "    zip: var.org_zip5,"
             "    latitude: var.org_geo.lat,"
             "    longitude: var.org_geo.lon,"
-            "    updated: make_timestamp(var.last_update_dt::BIGINT * 1000)"
+            "    updated: make_timestamp(var.last_update_dt::BIGINT * 1000),"
+            "    org_type_cd: var.org_type_cd"
             "  from unnested"
             ") "
-            "from pieces"
+            # org_type_cd 4/6/7 are non-school administrative entities
+            # (school districts, county education offices, testing centers)
+            # rather than K-12 schools -- excluding them avoids spurious
+            # matches like a district record exact-matching an NCES row.
+            # org_type_cd 2 is colleges. org_type_cd 9 is left in: it's a
+            # mixed bag that also contains legitimate private/religious
+            # schools.
+            "select * exclude (org_type_cd) "
+            "from pieces "
+            "where org_type_cd not in ('2', '4', '6', '7')"
         )
 
         self.data = self.duck.sql(sql).pl()
@@ -218,4 +240,6 @@ class CEEBHighSchool:
         sql = "SELECT * FROM data"
 
         # Because of a scope issue, the DuckDB wrapper must be bypassed.
-        self.duck.duck.execute(f"create or replace table {self.table_name} as ({sql})")
+        self.duck.duck.execute(
+            f"create or replace table {self.table_name} as ({sql})"
+        )
