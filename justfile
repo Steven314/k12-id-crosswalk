@@ -1,7 +1,6 @@
-# Install Python deps and the Playwright browser CEEB collection needs
+# Install the Playwright browser CEEB collection needs (Python deps sync automatically via `uv run`)
 setup:
-    pip install -r requirements.txt
-    playwright install chromium
+    uv run playwright install chromium
 
 # Open a DuckDB UI w/ :memory:
 duck:
@@ -9,12 +8,12 @@ duck:
 
 # Build the NCES data
 build-nces:
-    python -m collect.nces
+    uv run python -m collect.nces
 
 # Build the CEEB data
 build-ceeb:
-    python -m collect.ceeb
+    uv run python -m collect.ceeb
 
 # Build the school ID crosswalk
 crosswalk:
-    python -m crosswalk.build
+    uv run python -m crosswalk.build

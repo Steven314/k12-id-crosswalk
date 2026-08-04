@@ -41,8 +41,13 @@ design**. Everything is reproducible via the `just` recipes.
 
 ## Commands
 
+Python env is managed by [`uv`](https://docs.astral.sh/uv/); `just` recipes run through
+`uv run`, which syncs the environment from `pyproject.toml`/`uv.lock` automatically -- no
+separate install step. Add new dependencies with `uv add <package>` (not by hand-editing
+`pyproject.toml` + `uv lock`).
+
 ```bash
-just setup       # install deps + Playwright's chromium (needed by build-ceeb)
+just setup       # install Playwright's chromium (needed by build-ceeb)
 just build-nces   # NCES EDGE/CCD/PSS public + private school data
 just build-ceeb    # College Board K-12 CEEB codes
 just crosswalk       # match CEEB <-> NCES, write the crosswalk CSV

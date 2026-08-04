@@ -46,8 +46,12 @@ k12-id-crosswalk/
 
 ## Usage
 
+Requires [`uv`](https://docs.astral.sh/uv/) on PATH. The Python environment syncs
+automatically from `pyproject.toml`/`uv.lock` on first `just` recipe -- no separate
+install step.
+
 ```bash
-just setup       # install deps + Playwright's chromium (needed by build-ceeb to grab an API key)
+just setup       # install Playwright's chromium (needed by build-ceeb to grab an API key)
 just build-nces   # NCES EDGE/CCD/PSS public + private school data
 just build-ceeb    # College Board K-12 CEEB codes
 just crosswalk       # match CEEB <-> NCES and write the crosswalk CSV
