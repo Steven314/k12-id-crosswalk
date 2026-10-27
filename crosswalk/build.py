@@ -275,6 +275,10 @@ class Crosswalk:
 
         self.duck.install_and_load_extension("spatial", use_https=True)
 
+        # points below are built as (longitude, latitude), so tell DuckDB
+        # 2.0 to read geometry as X/Y rather than latitude-first.
+        self.duck.execute("SET geometry_always_xy = true")
+
         # names that mark an institution as *not* comparable to a K-12
         # school -- a candidate pair must agree on all of these (both have
         # the term, or neither does) to be considered.
