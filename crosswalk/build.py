@@ -31,9 +31,9 @@ class Crosswalk:
         # the tables to be created.
         self.table_names = ["ceeb", "nces", "cb_match"]
 
-        # the required DuckDB files. Both `collect/ceeb.py` and
-        # `collect/nces.py` write straight into their own collect/*
-        # subpackage rather than a shared clean-data/ dir. `nces` is attached
+        # the required DuckDB files. `collect/ceeb.py` and the nces-edge
+        # submodule write straight into their own collect/*
+        # folder rather than a shared clean-data/ dir. `nces` is attached
         # under an explicit alias since DuckDB would otherwise name the
         # schema after the file (`combined`), and the SQL in crosswalk/sql/
         # qualifies everything as `nces.*`.

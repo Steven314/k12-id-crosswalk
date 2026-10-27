@@ -1,5 +1,6 @@
-# Install the Playwright browser CEEB collection needs (Python deps sync automatically via `uv run`)
+# Check out the nces-edge submodule and install the Playwright browser CEEB collection needs (Python deps sync automatically via `uv run`)
 setup:
+    git submodule update --init
     uv run playwright install chromium
 
 # Open a DuckDB UI w/ :memory:
@@ -8,7 +9,7 @@ duck:
 
 # Build the NCES data
 build-nces:
-    uv run python -m collect.nces
+    cd collect/nces_edge && uv run --project ../.. python orchestrate.py all
 
 # Build the CEEB data
 build-ceeb:

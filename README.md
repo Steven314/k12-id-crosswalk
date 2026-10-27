@@ -23,8 +23,7 @@ k12-id-crosswalk/
     ceeb.py               # thin entrypoint into collect/ceeb_utils/
     ceeb_utils/             # College Board K-12 CEEB code scraper (Playwright grabs
                              #   an API key, then the actual codes come from the API)
-    nces.py                # thin entrypoint into collect/nces_edge/
-    nces_edge/              # vendored nces-edge pipeline (own README) -- fetches,
+    nces_edge/              # nces-edge git submodule (own README) -- fetches,
                              #   cleans, and combines EDGE/CCD/PSS into a single
                              #   `school_directory` view in combined.duckdb
   crosswalk/

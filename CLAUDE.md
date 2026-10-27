@@ -17,8 +17,8 @@ collect/ceeb.py -> collect/ceeb_utils/
        then the codes come from the API directly), loads into
        collect/ceeb_utils/ceeb.duckdb (own raw/ dir, gitignored)
 
-collect/nces.py -> collect/nces_edge/
-    -> vendored nces-edge pipeline (own README): fetches/cleans EDGE, CCD, PSS
+collect/nces_edge/ (git submodule, run by `just build-nces`)
+    -> nces-edge pipeline (own README): fetches/cleans EDGE, CCD, PSS
        and combines them into a `school_directory` view in
        collect/nces_edge/combined.duckdb (own raw/clean/api-cache dirs, also
        gitignored)

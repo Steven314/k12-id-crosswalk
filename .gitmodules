@@ -1,0 +1,3 @@
+[submodule "collect/nces_edge"]
+	path = collect/nces_edge
+	url = ssh://git@localhost:222/data/nces-edge.git

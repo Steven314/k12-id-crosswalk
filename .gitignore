@@ -9,11 +9,6 @@ __pycache__/
 # collect/ceeb.py manages its own raw dir
 collect/ceeb_utils/raw/
 
-# vendored nces-edge manages its own raw/clean dirs and API cache per source
-collect/nces_edge/*/raw/
-collect/nces_edge/*/clean/
-collect/nces_edge/*/_api_cache/
-
 *.duckdb
 *.wal
 *.csv
